@@ -18,7 +18,7 @@ from datetime import datetime
 # PAGE CONFIG
 # ─────────────────────────────────────────────────────────────────
 st.set_page_config(
-    page_title="PDX Lineage Tracker v7",
+    page_title="PDX Lineage Tracker v8",
     page_icon="🧬",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -605,8 +605,8 @@ def build_tree_graph(df, mouse_id, active_mice):
 
     # ── Hierarchical layout: assign (x, y) per node ──
     # y = depth (top to bottom), x = spread children evenly
-    ROW_HEIGHT = 1.0
-    NODE_SPACING = 1.0
+    ROW_HEIGHT = 1.5
+    NODE_SPACING = 3.0
 
     pos = {}
     node_depth = {}
@@ -805,30 +805,43 @@ def build_tree_graph(df, mouse_id, active_mice):
             showlegend=False,
         ))
 
-        # Node detail label — placed to the RIGHT of the dot
-        # Build label: full mouse name + source type + days
-        label_parts = [f"<b>{node}</b>"]
-        if source_type:
-            label_parts.append(f"  ({source_type})")
-        if days:
-            label_parts.append(f"  {int(days)}d")
-        if is_active:
-            label_parts.append("  🟢")
-        detail_label = "".join(label_parts)
-
+        # Node name label — ABOVE the dot
         fig.add_annotation(
-            x=nx_coord + NODE_SPACING * 0.15,
-            y=ny_coord,
-            text=detail_label,
+            x=nx_coord,
+            y=ny_coord + ROW_HEIGHT * 0.15,
+            text=f"<b>{node}</b>",
             showarrow=False,
             font=dict(
                 size=11 if is_selected else 10,
                 color="#ffffff" if is_selected else ("#e2e8f0" if is_on_lineage else "#cbd5e1"),
                 family="monospace",
             ),
-            xanchor="left",
-            yanchor="middle",
+            xanchor="center",
+            yanchor="bottom",
         )
+
+        # Detail line — BELOW the dot (source type, days, active)
+        detail_parts = []
+        if source_type:
+            detail_parts.append(source_type)
+        if days:
+            detail_parts.append(f"{int(days)}d")
+        if is_active:
+            detail_parts.append("🟢")
+        if detail_parts:
+            fig.add_annotation(
+                x=nx_coord,
+                y=ny_coord - ROW_HEIGHT * 0.15,
+                text=" · ".join(detail_parts),
+                showarrow=False,
+                font=dict(
+                    size=9,
+                    color="#94a3b8",
+                    family="monospace",
+                ),
+                xanchor="center",
+                yanchor="top",
+            )
 
         # Drug label below node (for drugged nodes)
         if drug_info and regimen:
