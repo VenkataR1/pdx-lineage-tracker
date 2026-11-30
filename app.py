@@ -1680,7 +1680,28 @@ with tab_models:
 
         pending_df = filtered[filtered["Status"] == "⏳ P0 Pending"].copy()
         if not pending_df.empty:
-            display_cols_p0 = ["Model_ID", "Type and Source", "Path", "P0_Days", "Count", "Plan"]
+            # ── Determine which pending models have active mice ──
+            # Cross-reference with df_list and active_mice (from Measurements)
+            if df_list is not None and not df_list.empty and "Model" in df_list.columns and active_mice:
+                df_list_tmp = df_list.copy()
+                df_list_tmp["Model_str"] = df_list_tmp["Model"].astype(str).str.strip()
+                # For each pending model, check if ANY of its mice are in active_mice
+                active_model_set = set()
+                active_mice_counts = {}
+                for mid in pending_df["Model_ID"].unique():
+                    model_mice = df_list_tmp[df_list_tmp["Model_str"] == mid]["Name"]
+                    active_in_model = model_mice[model_mice.isin(active_mice)]
+                    if len(active_in_model) > 0:
+                        active_model_set.add(mid)
+                        active_mice_counts[mid] = len(active_in_model)
+
+                pending_df["Active"] = pending_df["Model_ID"].apply(
+                    lambda x: f"🟢 Yes ({active_mice_counts.get(x, 0)})" if x in active_model_set else "⚫ No"
+                )
+            else:
+                pending_df["Active"] = "—"
+
+            display_cols_p0 = ["Model_ID", "Active", "Type and Source", "Path", "P0_Days", "Count", "Plan"]
             available_cols_p0 = [c for c in display_cols_p0 if c in pending_df.columns]
             show_p0 = pending_df[available_cols_p0].copy()
             show_p0 = show_p0.rename(columns={
@@ -1703,6 +1724,10 @@ with tab_models:
 
             show_p0 = show_p0.fillna("—")
 
+            # Count active vs inactive for the caption
+            n_active = (pending_df["Active"].str.startswith("🟢")).sum() if "Active" in pending_df.columns else 0
+            n_inactive = len(pending_df) - n_active
+
             st.dataframe(
                 show_p0,
                 use_container_width=True,
@@ -1711,9 +1736,10 @@ with tab_models:
                 column_config={
                     "Days at P0": st.column_config.NumberColumn("Days at P0", width=90),
                     "Total Mice": st.column_config.NumberColumn("Mice", width=60),
+                    "Active": st.column_config.TextColumn("Active", width=100),
                 },
             )
-            st.caption(f"Showing {len(show_p0)} pending models")
+            st.caption(f"Showing {len(show_p0)} pending models — 🟢 {n_active} active, ⚫ {n_inactive} inactive")
         else:
             st.info("No pending models match the current filters.")
 
