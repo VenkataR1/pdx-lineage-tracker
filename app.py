@@ -1696,10 +1696,12 @@ with tab_models:
                     lambda x: str(x).replace("\\n", " ").strip()[:120] + "…" if pd.notna(x) and str(x).strip() else "—"
                 )
 
-            show_p0 = show_p0.fillna("—")
-
+            # Sort BEFORE fillna so the column is still numeric
             if "Days at P0" in show_p0.columns:
+                show_p0["Days at P0"] = pd.to_numeric(show_p0["Days at P0"], errors="coerce")
                 show_p0 = show_p0.sort_values("Days at P0", ascending=False)
+
+            show_p0 = show_p0.fillna("—")
 
             st.dataframe(
                 show_p0,
