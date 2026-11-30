@@ -18,7 +18,7 @@ from datetime import datetime
 # PAGE CONFIG
 # ─────────────────────────────────────────────────────────────────
 st.set_page_config(
-    page_title="PDX Lineage Tracker v9",
+    page_title="PDX Lineage Tracker v10",
     page_icon="🧬",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -1774,6 +1774,214 @@ with tab_models:
                     margin=dict(l=10, r=10, t=10, b=10),
                 )
                 st.plotly_chart(fig_psg, use_container_width=True)
+
+        # ── DRUGGED vs UNDRUGGED ANALYSIS ──
+        st.markdown("---")
+        st.markdown("#### 💊 Drugged vs. Undrugged by Passage")
+        st.markdown("Cross-references the List sheet to show how many mice per model are drugged (have a regimen) vs. undrugged, broken down by passage.")
+
+        # Build the analysis from df_list which has per-mouse Model, Regimen, Psg
+        if df_list is not None and not df_list.empty and "Model" in df_list.columns:
+            # Join list data with model info
+            df_drug_analysis = df_list[df_list["Model"].notna()].copy()
+            df_drug_analysis["Model"] = df_drug_analysis["Model"].astype(str).str.strip()
+            df_drug_analysis = df_drug_analysis[~df_drug_analysis["Model"].isin(["0", "nan", ""])].copy()
+
+            # Classify drugged vs undrugged
+            df_drug_analysis["Treatment"] = df_drug_analysis["Regimen"].apply(
+                lambda x: "Drugged" if pd.notna(x) and str(x).strip() not in ("", "nan") else "Undrugged"
+            )
+
+            # Parse passage from Psg column
+            df_drug_analysis["Passage"] = pd.to_numeric(df_drug_analysis["Psg"], errors="coerce")
+
+            # Filter to only models present in df_models (the Models sheet)
+            valid_models = set(df_m["Model_ID"].unique())
+            df_drug_analysis = df_drug_analysis[df_drug_analysis["Model"].isin(valid_models)].copy()
+
+            if not df_drug_analysis.empty:
+                # ── Overall summary cards ──
+                total_drugged = (df_drug_analysis["Treatment"] == "Drugged").sum()
+                total_undrugged = (df_drug_analysis["Treatment"] == "Undrugged").sum()
+                total_mice_in_models = len(df_drug_analysis)
+                drug_pct = (total_drugged / total_mice_in_models * 100) if total_mice_in_models > 0 else 0
+
+                dc1, dc2, dc3, dc4 = st.columns(4)
+                dc1.markdown(f"""<div class="metric-card">
+                    <div class="metric-value" style="color: #f472b6 !important;">{total_drugged}</div>
+                    <div class="metric-label">Drugged Mice</div>
+                </div>""", unsafe_allow_html=True)
+                dc2.markdown(f"""<div class="metric-card">
+                    <div class="metric-value" style="color: #94a3b8 !important;">{total_undrugged}</div>
+                    <div class="metric-label">Undrugged Mice</div>
+                </div>""", unsafe_allow_html=True)
+                dc3.markdown(f"""<div class="metric-card">
+                    <div class="metric-value" style="color: #38bdf8 !important;">{total_mice_in_models}</div>
+                    <div class="metric-label">Total in Models</div>
+                </div>""", unsafe_allow_html=True)
+                dc4.markdown(f"""<div class="metric-card">
+                    <div class="metric-value" style="color: #a78bfa !important;">{drug_pct:.0f}%</div>
+                    <div class="metric-label">Drugged Rate</div>
+                </div>""", unsafe_allow_html=True)
+
+                st.markdown("")
+
+                # ── Chart 1: Stacked bar — Drugged vs Undrugged by Passage ──
+                drug_chart_col1, drug_chart_col2 = st.columns(2)
+
+                with drug_chart_col1:
+                    st.markdown("##### By Passage Level")
+                    passage_treatment = df_drug_analysis[df_drug_analysis["Passage"].notna()].groupby(
+                        ["Passage", "Treatment"]
+                    ).size().reset_index(name="Count")
+
+                    if not passage_treatment.empty:
+                        passage_treatment["Passage"] = passage_treatment["Passage"].astype(int)
+                        passage_treatment = passage_treatment.sort_values("Passage")
+
+                        fig_drug_psg = px.bar(
+                            passage_treatment,
+                            x="Passage",
+                            y="Count",
+                            color="Treatment",
+                            barmode="group",
+                            color_discrete_map={"Drugged": "#f472b6", "Undrugged": "#64748b"},
+                            labels={"Passage": "Passage", "Count": "Number of Mice"},
+                        )
+                        fig_drug_psg.update_layout(
+                            plot_bgcolor="#0a0e1a",
+                            paper_bgcolor="#0a0e1a",
+                            font_color="#cbd5e1",
+                            height=350,
+                            margin=dict(l=10, r=10, t=10, b=10),
+                            legend=dict(orientation="h", y=-0.2),
+                            xaxis=dict(dtick=1),
+                        )
+                        st.plotly_chart(fig_drug_psg, use_container_width=True)
+                    else:
+                        st.info("No passage-level data available.")
+
+                # ── Chart 2: Top models with drugged mice ──
+                with drug_chart_col2:
+                    st.markdown("##### Top Models with Drugged Mice")
+                    model_drug_counts = df_drug_analysis[df_drug_analysis["Treatment"] == "Drugged"].groupby("Model").size().sort_values(ascending=False).head(15)
+
+                    if not model_drug_counts.empty:
+                        fig_top_drugged = px.bar(
+                            x=model_drug_counts.values,
+                            y=model_drug_counts.index,
+                            orientation="h",
+                            labels={"x": "Drugged Mice", "y": "Model"},
+                            color=model_drug_counts.values,
+                            color_continuous_scale=[[0, "#831843"], [0.5, "#f472b6"], [1, "#fda4af"]],
+                        )
+                        fig_top_drugged.update_layout(
+                            plot_bgcolor="#0a0e1a",
+                            paper_bgcolor="#0a0e1a",
+                            font_color="#cbd5e1",
+                            showlegend=False,
+                            coloraxis_showscale=False,
+                            height=350,
+                            margin=dict(l=10, r=10, t=10, b=10),
+                            yaxis=dict(autorange="reversed"),
+                        )
+                        st.plotly_chart(fig_top_drugged, use_container_width=True)
+                    else:
+                        st.info("No drugged mice found in models.")
+
+                # ── Detailed model-level table ──
+                st.markdown("##### 📊 Model-Level Drugged vs. Undrugged Breakdown")
+
+                # Model selector for detail view
+                model_options = sorted(df_drug_analysis["Model"].unique().tolist())
+                drug_model_view = st.selectbox(
+                    "Select a model to see passage detail",
+                    ["All Models (Summary)"] + model_options,
+                    key="drug_model_selector",
+                )
+
+                if drug_model_view == "All Models (Summary)":
+                    # Summary table: one row per model
+                    summary_rows = []
+                    for model_id in df_drug_analysis["Model"].unique():
+                        mdata = df_drug_analysis[df_drug_analysis["Model"] == model_id]
+                        n_drugged = (mdata["Treatment"] == "Drugged").sum()
+                        n_undrugged = (mdata["Treatment"] == "Undrugged").sum()
+                        n_total = len(mdata)
+                        max_psg = int(mdata["Passage"].max()) if mdata["Passage"].notna().any() else 0
+                        # Get passage range where drugged mice exist
+                        drugged_psgs = mdata[mdata["Treatment"] == "Drugged"]["Passage"].dropna()
+                        psg_range = f"P{int(drugged_psgs.min())}–P{int(drugged_psgs.max())}" if not drugged_psgs.empty else "—"
+
+                        summary_rows.append({
+                            "Model": model_id,
+                            "Total Mice": n_total,
+                            "Drugged": n_drugged,
+                            "Undrugged": n_undrugged,
+                            "Drug %": round(n_drugged / n_total * 100) if n_total > 0 else 0,
+                            "Max Psg": max_psg,
+                            "Drugged Passages": psg_range,
+                        })
+
+                    summary_table = pd.DataFrame(summary_rows)
+                    # Only show models that have at least 1 drugged mouse, sorted by most drugged
+                    summary_with_drugs = summary_table[summary_table["Drugged"] > 0].sort_values("Drugged", ascending=False)
+
+                    if not summary_with_drugs.empty:
+                        st.dataframe(
+                            summary_with_drugs,
+                            use_container_width=True,
+                            hide_index=True,
+                            height=min(400, len(summary_with_drugs) * 38 + 40),
+                            column_config={
+                                "Drug %": st.column_config.ProgressColumn(
+                                    "Drug %",
+                                    min_value=0,
+                                    max_value=100,
+                                    format="%d%%",
+                                ),
+                            },
+                        )
+                        st.caption(f"{len(summary_with_drugs)} models have drugged mice out of {len(summary_table)} total models")
+                    else:
+                        st.info("No models have drugged mice in the List sheet data.")
+                else:
+                    # Detailed view for selected model
+                    model_data = df_drug_analysis[df_drug_analysis["Model"] == drug_model_view].copy()
+                    if not model_data.empty:
+                        # Show passage-level breakdown
+                        psg_breakdown = model_data.groupby(
+                            [model_data["Passage"].fillna(-1).astype(int), "Treatment"]
+                        ).size().reset_index(name="Count")
+                        psg_breakdown.columns = ["Passage", "Treatment", "Count"]
+                        psg_breakdown["Passage"] = psg_breakdown["Passage"].apply(lambda x: f"P{x}" if x >= 0 else "Unknown")
+
+                        # Pivot for a clean table
+                        pivot = psg_breakdown.pivot_table(
+                            index="Passage", columns="Treatment", values="Count", fill_value=0, aggfunc="sum"
+                        ).reset_index()
+                        if "Drugged" not in pivot.columns:
+                            pivot["Drugged"] = 0
+                        if "Undrugged" not in pivot.columns:
+                            pivot["Undrugged"] = 0
+                        pivot["Total"] = pivot["Drugged"] + pivot["Undrugged"]
+                        pivot = pivot[["Passage", "Drugged", "Undrugged", "Total"]]
+
+                        st.dataframe(pivot, use_container_width=True, hide_index=True)
+
+                        # Also list the actual drugged mice with their regimen
+                        drugged_mice = model_data[model_data["Treatment"] == "Drugged"][["Name", "Psg", "Regimen", "Description", "Days"]].copy()
+                        if not drugged_mice.empty:
+                            drugged_mice = drugged_mice.rename(columns={"Psg": "Passage"})
+                            drugged_mice = drugged_mice.fillna("—")
+                            st.markdown(f"**Drugged mice in {drug_model_view}:**")
+                            st.dataframe(drugged_mice, use_container_width=True, hide_index=True)
+                        else:
+                            st.info(f"No drugged mice in model {drug_model_view}.")
+                    else:
+                        st.info(f"No mice found for model {drug_model_view}.")
+        else:
+            st.info("List sheet data not available to analyze drugged vs. undrugged mice.")
 
         # ── Expandable plan details ──
         plans = df_m[df_m["Plan"].notna() & (df_m["Plan"].astype(str).str.strip() != "")].copy()
