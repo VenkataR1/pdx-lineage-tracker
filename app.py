@@ -18,7 +18,7 @@ from datetime import datetime
 # PAGE CONFIG
 # ─────────────────────────────────────────────────────────────────
 st.set_page_config(
-    page_title="PDX Lineage Tracker v8",
+    page_title="PDX Lineage Tracker v9",
     page_icon="🧬",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -396,12 +396,26 @@ def load_data(uploaded_file):
         df_reg = pd.read_excel(uploaded_file, sheet_name="Regimens")
     except Exception:
         df_reg = pd.DataFrame()
-    
+
+    # Read Models sheet
+    try:
+        df_models = pd.read_excel(uploaded_file, sheet_name="Models")
+        # Use "Model.1" as the primary model identifier (column D in Excel)
+        if "Model.1" in df_models.columns:
+            df_models = df_models.rename(columns={"Model.1": "Model_ID"})
+        # Clean up — drop rows where Model_ID is NaN
+        df_models = df_models[df_models["Model_ID"].notna()].copy()
+        df_models["Model_ID"] = df_models["Model_ID"].astype(str).str.strip()
+        # Remove junk rows
+        df_models = df_models[~df_models["Model_ID"].isin(["0", "nan", ""])].copy()
+    except Exception:
+        df_models = pd.DataFrame()
+
     # Build lookup structures
     models = sorted(df_list["Model"].dropna().unique())
     regimens = sorted(df_list["Regimen"].dropna().unique())
-    
-    return df_list, df_meas, df_todo, df_reg, active_mice, models, regimens
+
+    return df_list, df_meas, df_todo, df_reg, df_models, active_mice, models, regimens
 
 
 def get_lineage(df, mouse_id):
@@ -847,7 +861,7 @@ def build_tree_graph(df, mouse_id, active_mice):
         if drug_info and regimen:
             fig.add_annotation(
                 x=nx_coord,
-                y=ny_coord - ROW_HEIGHT * 0.2,
+                y=ny_coord - ROW_HEIGHT * 0.32,
                 text=f"<b>{drug_info['label']}</b>",
                 showarrow=False,
                 font=dict(size=9, color="#e2e8f0"),
@@ -926,6 +940,7 @@ if not uploaded_file:
         "- 🔍 Search & filter across all mice\n"
         "- 🌳 Full lineage tracing back to cell line origin\n"
         "- 💊 Drug regimen color coding with cycle detection\n"
+        "- 🧫 Model tracker — success rates, P0 status, plans\n"
         "- 📊 Colony statistics & model overview\n"
         "- 📋 Active mice from Measurements tab\n"
         "- 📥 CSV export for lineage data"
@@ -934,7 +949,7 @@ if not uploaded_file:
 
 # Load data
 with st.spinner("Parsing Excel file..."):
-    df_list, df_meas, df_todo, df_reg, active_mice, models, regimens = load_data(uploaded_file)
+    df_list, df_meas, df_todo, df_reg, df_models, active_mice, models, regimens = load_data(uploaded_file)
 
 # Sidebar stats
 st.sidebar.markdown("---")
@@ -945,11 +960,12 @@ st.sidebar.markdown(f"- 🧬 **{len(models)}** models")
 st.sidebar.markdown(f"- 💊 **{len(regimens)}** regimens")
 
 # Navigation tabs
-tab_search, tab_lineage, tab_active, tab_cycles, tab_stats = st.tabs([
+tab_search, tab_lineage, tab_active, tab_cycles, tab_models, tab_stats = st.tabs([
     "🔍 Search & Filter",
     "🌳 Lineage Tracker",
     "📋 Active Mice",
     "🔄 Cycle Counter",
+    "🧫 Model Tracker",
     "📊 Colony Stats",
 ])
 
@@ -1538,7 +1554,257 @@ with tab_cycles:
 
 
 # ─────────────────────────────────────────────────────────────────
-# TAB 5: COLONY STATS
+# TAB 5: MODEL TRACKER
+# ─────────────────────────────────────────────────────────────────
+with tab_models:
+    st.markdown("### 🧫 Model Tracker")
+    st.markdown("Track all models — which P0s grew into successful passages and which are still pending.")
+
+    if df_models is not None and not df_models.empty:
+        # ── Classify models ──
+        df_m = df_models.copy()
+
+        # Ensure numeric columns
+        for col in ["Max Psg", "Count", "Current", "P0_Days"]:
+            if col in df_m.columns:
+                df_m[col] = pd.to_numeric(df_m[col], errors="coerce")
+
+        # Success: Max Psg >= 1 means the P0 grew into at least P1
+        df_m["Status"] = df_m["Max Psg"].apply(
+            lambda x: "✅ Successful" if pd.notna(x) and x >= 1 else ("⏳ P0 Pending" if pd.notna(x) else "❓ Unknown")
+        )
+
+        # ── Summary metrics ──
+        total = len(df_m)
+        successful = len(df_m[df_m["Status"] == "✅ Successful"])
+        pending = len(df_m[df_m["Status"] == "⏳ P0 Pending"])
+        unknown = total - successful - pending
+        success_rate = (successful / total * 100) if total > 0 else 0
+
+        col1, col2, col3, col4 = st.columns(4)
+        col1.markdown(f"""<div class="metric-card">
+            <div class="metric-value" style="color: #22c55e !important;">{successful}</div>
+            <div class="metric-label">Successful Models</div>
+        </div>""", unsafe_allow_html=True)
+        col2.markdown(f"""<div class="metric-card">
+            <div class="metric-value" style="color: #f59e0b !important;">{pending}</div>
+            <div class="metric-label">P0 Pending</div>
+        </div>""", unsafe_allow_html=True)
+        col3.markdown(f"""<div class="metric-card">
+            <div class="metric-value" style="color: #38bdf8 !important;">{total}</div>
+            <div class="metric-label">Total Models</div>
+        </div>""", unsafe_allow_html=True)
+        col4.markdown(f"""<div class="metric-card">
+            <div class="metric-value" style="color: #a78bfa !important;">{success_rate:.0f}%</div>
+            <div class="metric-label">Success Rate</div>
+        </div>""", unsafe_allow_html=True)
+
+        st.markdown("")
+
+        # ── Filters ──
+        fcol1, fcol2, fcol3 = st.columns(3)
+        with fcol1:
+            status_filter = st.selectbox(
+                "Filter by Status",
+                ["All", "✅ Successful", "⏳ P0 Pending"],
+                key="model_status_filter",
+            )
+        with fcol2:
+            path_options = ["All"] + sorted(df_m["Path"].dropna().unique().tolist())
+            path_filter = st.selectbox("Filter by Path (Cancer Type)", path_options, key="model_path_filter")
+        with fcol3:
+            source_options = ["All"] + sorted(df_m["Type and Source"].dropna().unique().tolist())
+            source_filter = st.selectbox("Filter by Type & Source", source_options, key="model_source_filter")
+
+        # Apply filters
+        filtered = df_m.copy()
+        if status_filter != "All":
+            filtered = filtered[filtered["Status"] == status_filter]
+        if path_filter != "All":
+            filtered = filtered[filtered["Path"] == path_filter]
+        if source_filter != "All":
+            filtered = filtered[filtered["Type and Source"] == source_filter]
+
+        # ── SUCCESSFUL MODELS TABLE ──
+        st.markdown("---")
+        st.markdown("#### ✅ Successful Models (P0 → P1+)")
+        st.markdown("These models successfully grew from the patient sample past P0.")
+
+        successful_df = filtered[filtered["Status"] == "✅ Successful"].copy()
+        if not successful_df.empty:
+            # Build display table
+            display_cols = ["Model_ID", "Type and Source", "Path", "Modification", "Max Psg", "Count", "Current", "Plan"]
+            available_cols = [c for c in display_cols if c in successful_df.columns]
+            show_df = successful_df[available_cols].copy()
+            show_df = show_df.rename(columns={
+                "Model_ID": "Model",
+                "Type and Source": "Type / Source",
+                "Path": "Cancer Type",
+                "Max Psg": "Max Passage",
+                "Count": "Total Mice",
+                "Current": "Active Now",
+            })
+
+            # Clean Plan text for display
+            if "Plan" in show_df.columns:
+                show_df["Plan"] = show_df["Plan"].apply(
+                    lambda x: str(x).replace("\\n", " ").strip()[:120] + "…" if pd.notna(x) and str(x).strip() else "—"
+                )
+
+            # Fill NaN
+            show_df = show_df.fillna("—")
+
+            # Sort by Max Passage descending
+            if "Max Passage" in show_df.columns:
+                show_df = show_df.sort_values("Max Passage", ascending=False)
+
+            st.dataframe(
+                show_df,
+                use_container_width=True,
+                hide_index=True,
+                height=min(400, len(show_df) * 38 + 40),
+                column_config={
+                    "Max Passage": st.column_config.NumberColumn("Max Psg", width=70),
+                    "Total Mice": st.column_config.NumberColumn("Total Mice", width=80),
+                    "Active Now": st.column_config.NumberColumn("Active", width=60),
+                },
+            )
+            st.caption(f"Showing {len(show_df)} successful models")
+        else:
+            st.info("No successful models match the current filters.")
+
+        # ── P0 PENDING MODELS TABLE ──
+        st.markdown("---")
+        st.markdown("#### ⏳ P0 Pending — Waiting to Grow")
+        st.markdown("These models are still at P0 and have not yet produced a P1 passage.")
+
+        pending_df = filtered[filtered["Status"] == "⏳ P0 Pending"].copy()
+        if not pending_df.empty:
+            display_cols_p0 = ["Model_ID", "Type and Source", "Path", "P0_Days", "Count", "Plan"]
+            available_cols_p0 = [c for c in display_cols_p0 if c in pending_df.columns]
+            show_p0 = pending_df[available_cols_p0].copy()
+            show_p0 = show_p0.rename(columns={
+                "Model_ID": "Model",
+                "Type and Source": "Type / Source",
+                "Path": "Cancer Type",
+                "P0_Days": "Days at P0",
+                "Count": "Total Mice",
+            })
+
+            if "Plan" in show_p0.columns:
+                show_p0["Plan"] = show_p0["Plan"].apply(
+                    lambda x: str(x).replace("\\n", " ").strip()[:120] + "…" if pd.notna(x) and str(x).strip() else "—"
+                )
+
+            show_p0 = show_p0.fillna("—")
+
+            if "Days at P0" in show_p0.columns:
+                show_p0 = show_p0.sort_values("Days at P0", ascending=False)
+
+            st.dataframe(
+                show_p0,
+                use_container_width=True,
+                hide_index=True,
+                height=min(400, len(show_p0) * 38 + 40),
+                column_config={
+                    "Days at P0": st.column_config.NumberColumn("Days at P0", width=90),
+                    "Total Mice": st.column_config.NumberColumn("Mice", width=60),
+                },
+            )
+            st.caption(f"Showing {len(show_p0)} pending models")
+        else:
+            st.info("No pending models match the current filters.")
+
+        # ── Charts ──
+        st.markdown("---")
+        chart_col1, chart_col2 = st.columns(2)
+
+        with chart_col1:
+            st.markdown("#### Success by Cancer Type")
+            path_success = df_m[df_m["Path"].notna()].groupby("Path")["Status"].apply(
+                lambda x: (x == "✅ Successful").sum()
+            ).sort_values(ascending=True)
+            path_total = df_m[df_m["Path"].notna()].groupby("Path").size()
+
+            if not path_success.empty:
+                fig_path = go.Figure()
+                fig_path.add_trace(go.Bar(
+                    y=path_success.index,
+                    x=path_success.values,
+                    orientation="h",
+                    name="Successful",
+                    marker_color="#22c55e",
+                ))
+                fig_path.add_trace(go.Bar(
+                    y=path_total.index,
+                    x=(path_total - path_success).reindex(path_total.index, fill_value=0).values,
+                    orientation="h",
+                    name="Pending/Failed",
+                    marker_color="#475569",
+                ))
+                fig_path.update_layout(
+                    barmode="stack",
+                    plot_bgcolor="#0a0e1a",
+                    paper_bgcolor="#0a0e1a",
+                    font_color="#cbd5e1",
+                    height=max(250, len(path_success) * 28),
+                    margin=dict(l=10, r=10, t=10, b=10),
+                    legend=dict(orientation="h", y=-0.15),
+                )
+                st.plotly_chart(fig_path, use_container_width=True)
+
+        with chart_col2:
+            st.markdown("#### Max Passage Distribution")
+            psg_dist = df_m["Max Psg"].dropna().astype(int).value_counts().sort_index()
+            if not psg_dist.empty:
+                colors = ["#475569" if p == 0 else "#22c55e" for p in psg_dist.index]
+                fig_psg = px.bar(
+                    x=psg_dist.index,
+                    y=psg_dist.values,
+                    labels={"x": "Max Passage", "y": "Number of Models"},
+                    color=psg_dist.index.astype(str),
+                    color_discrete_sequence=colors,
+                )
+                fig_psg.update_layout(
+                    plot_bgcolor="#0a0e1a",
+                    paper_bgcolor="#0a0e1a",
+                    font_color="#cbd5e1",
+                    showlegend=False,
+                    height=300,
+                    margin=dict(l=10, r=10, t=10, b=10),
+                )
+                st.plotly_chart(fig_psg, use_container_width=True)
+
+        # ── Expandable plan details ──
+        plans = df_m[df_m["Plan"].notna() & (df_m["Plan"].astype(str).str.strip() != "")].copy()
+        if not plans.empty:
+            st.markdown("---")
+            st.markdown("#### 📋 Model Plans & Significance")
+            for _, row in plans.iterrows():
+                plan_text = str(row["Plan"]).replace("\\n", "\n").strip()
+                if plan_text and plan_text.lower() not in ("nan", "—", "sac"):
+                    model_name = row.get("Model_ID", "Unknown")
+                    status_icon = "✅" if row.get("Status") == "✅ Successful" else "⏳"
+                    with st.expander(f"{status_icon} {model_name} — Max P{int(row['Max Psg']) if pd.notna(row.get('Max Psg')) else '?'}"):
+                        st.markdown(plan_text)
+
+        # ── CSV export ──
+        st.markdown("---")
+        export_df = df_m[["Model_ID", "Status", "Type and Source", "Path", "Modification", "Max Psg", "Count", "Current", "P0_Days", "Plan"]].copy()
+        export_df.columns = ["Model", "Status", "Type / Source", "Cancer Type", "Modification", "Max Passage", "Total Mice", "Active Now", "Days at P0", "Plan"]
+        st.download_button(
+            "📥 Export Model Tracker as CSV",
+            export_df.to_csv(index=False),
+            file_name="model_tracker.csv",
+            mime="text/csv",
+            key="model_tracker_download",
+        )
+    else:
+        st.warning("No 'Models' sheet found in the uploaded file. Make sure your Excel has a tab named 'Models'.")
+
+
+# ─────────────────────────────────────────────────────────────────
+# TAB 6: COLONY STATS
 # ─────────────────────────────────────────────────────────────────
 with tab_stats:
     
